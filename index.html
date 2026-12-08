@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>Infinite Penrose Kite &amp; Dart Explorer v8</title>
+<title>Infinite Penrose Kite &amp; Dart Explorer v9</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0e14;
@@ -74,7 +74,7 @@
 <canvas id="canvas"></canvas>
 <div class="hud-header">
   <div class="glass title">
-    <h1>Infinite Penrose P2 Explorer <span>v8</span></h1>
+    <h1>Infinite Penrose P2 Explorer <span>v9</span></h1>
     <p>Click a tile to fill &bull; fills keep spreading as you pan &bull; matching arrangements are filled everywhere &bull; drag to pan &bull; scroll / pinch to zoom &bull; Alt+click picks a colour &bull; Ctrl+Z undo</p>
     <div class="row">
       <button id="newMosaic" title="Start a new colouring (current one stays saved)">New</button>
@@ -92,7 +92,7 @@
 </div>
 <div class="glass dock">
   <div class="fills-panel" id="fillsPanel">
-    <div class="fills-head"><span><b>Fill rules</b> &bull; newest paints on top &bull; hover a row to highlight its tiles</span><button id="fillsClose" title="Close the list">Close</button></div>
+    <div class="fills-head"><span><b>Fill rules</b> &bull; newest paints on top</span><button id="fillsClose" title="Close the list">Close</button></div>
     <div class="fills-list" id="fillsList"></div>
   </div>
   <div class="row">
@@ -572,12 +572,54 @@
     recolor();
     scheduleSave();
   }
-  function randomize() {
-    const h1 = Math.random() * 360, h2 = (h1 + 115 + Math.random() * 130) % 360, inv = Math.random() > 0.5;
-    state.kite = hsl(h1, 62 + Math.random() * 28, inv ? 38 + Math.random() * 16 : 54 + Math.random() * 18);
-    state.dart = hsl(h2, 65 + Math.random() * 28, inv ? 56 + Math.random() * 18 : 36 + Math.random() * 16);
-    syncColors();
-  }
+      // v9: themed randomizer - pick a curated palette, choose two of its colours with
+    // enough lightness contrast, then apply a small hue/saturation/lightness variation.
+    const PALETTES = [
+      ["#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51"],   // desert coast
+      ["#0b3954", "#087e8b", "#bfd7ea", "#ff5a5f", "#c81d25"],   // harbour
+      ["#003049", "#d62828", "#f77f00", "#fcbf49", "#eae2b7"],   // retro
+      ["#2d3a3a", "#4f772d", "#90a955", "#ecf39e", "#31572c"],   // forest
+      ["#03045e", "#0077b6", "#00b4d8", "#90e0ef", "#caf0f8"],   // ocean
+      ["#5f0f40", "#9a031e", "#fb8b24", "#e36414", "#0f4c5c"],   // autumn
+      ["#22223b", "#4a4e69", "#9a8c98", "#c9ada7", "#f2e9e4"],   // dusk
+      ["#ffbe0b", "#fb5607", "#ff006e", "#8338ec", "#3a86ff"],   // neon pop
+      ["#606c38", "#283618", "#fefae0", "#dda15e", "#bc6c25"],   // olive & clay
+      ["#355070", "#6d597a", "#b56576", "#e56b6f", "#eaac8b"],   // sunset
+      ["#1d3557", "#457b9d", "#a8dadc", "#f1faee", "#e63946"],   // nautical
+      ["#2b2d42", "#8d99ae", "#edf2f4", "#ef233c", "#d90429"],   // slate & red
+      ["#3d405b", "#81b29a", "#f2cc8f", "#e07a5f", "#f4f1de"],   // terracotta
+      ["#10002b", "#3c096c", "#7b2cbf", "#c77dff", "#e0aaff"],   // amethyst
+      ["#582f0e", "#7f4f24", "#936639", "#a68a64", "#c2c5aa"],   // earth
+      ["#006d77", "#83c5be", "#edf6f9", "#ffddd2", "#e29578"],   // seafoam & peach
+    ];
+    function hexToHsl(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+      let h = 0, s = 0;
+      if (d) {
+        s = d / (1 - Math.abs(2 * l - 1));
+        h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        h *= 60; if (h < 0) h += 360;
+      }
+      return [h, s * 100, l * 100];
+    }
+    function vary(hex) {
+      const [h, s, l] = hexToHsl(hex), j = (a) => (Math.random() * 2 - 1) * a;
+      return hsl((h + j(10) + 360) % 360, Math.min(100, Math.max(0, s + j(8))), Math.min(92, Math.max(8, l + j(6))));
+    }
+    let lastPal = -1;
+    function randomize() {
+      let pi; do { pi = Math.floor(Math.random() * PALETTES.length); } while (pi === lastPal && PALETTES.length > 1);
+      lastPal = pi;
+      const pal = PALETTES[pi], pairs = [];
+      for (let i = 0; i < pal.length; i++) for (let j = 0; j < pal.length; j++)
+        if (i !== j && Math.abs(lum(pal[i]) - lum(pal[j])) >= 0.18) pairs.push([pal[i], pal[j]]);
+      const [a, b] = pairs.length ? pairs[Math.floor(Math.random() * pairs.length)] : [pal[0], pal[pal.length - 1]];
+      state.kite = vary(a);
+      state.dart = vary(b);
+      syncColors();
+    }
   function setBrush(c) { state.brush = c; brushDot.style.background = c; brushInput.value = c; if (state.tool === "pick" || state.tool === "erase") setTool("fill"); scheduleSave(); }
   function pushRecent(c) {
     state.recent = [c, ...state.recent.filter((x) => x !== c)].slice(0, 10);
@@ -824,15 +866,17 @@
     if (capHit) setStatus("Fill reached its size limit", true);
   }
   const colorEdit = new Map();             // op -> colour before the picker opened
-  function previewOpColor(op, c) {
-    if (!colorEdit.has(op)) colorEdit.set(op, op.c);
-    op.c = c; opsVersion++;
-    recolor(); scheduleSave();
-  }
+      let previewRaf = 0;                      // v9: coalesce live-preview recolors to once per frame
+    function previewOpColor(op, c) {
+      if (!colorEdit.has(op)) colorEdit.set(op, op.c);
+      op.c = c; opsVersion++;
+      if (!previewRaf) previewRaf = requestAnimationFrame(() => { previewRaf = 0; recolor(); scheduleSave(); });
+    }
   function commitOpColor(op, c) {
     const was = colorEdit.has(op) ? colorEdit.get(op) : op.c;
-    colorEdit.delete(op);
-    op.c = c; opsVersion++;
+          colorEdit.delete(op);
+      if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
+      op.c = c; opsVersion++;
     if (was !== c) { pushUndo({ type: "edit", op, before: { c: was }, after: { c } }); pushRecent(c); }
     regrowAll();
     afterOpsChanged();
@@ -883,8 +927,7 @@
       const del = document.createElement("button"); del.className = "danger"; del.textContent = "Delete"; del.title = "Delete this fill (undoable)";
       del.addEventListener("click", () => deleteOp(op));
       row.append(num, sw, ty, sel, keys, del);
-      row.addEventListener("pointerenter", () => highlightOp(op));
-      row.addEventListener("pointerleave", () => highlightOp(null));
+              // v9: no hover outline of affected tiles here (too compute-heavy while editing)
       frag.appendChild(row);
     }
     fillsList.appendChild(frag);
