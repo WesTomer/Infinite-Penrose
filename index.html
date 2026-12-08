@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>Infinite Penrose Kite &amp; Dart Explorer v9</title>
+<title>Infinite Penrose Kite &amp; Dart Explorer v10</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0e14;
@@ -74,7 +74,7 @@
 <canvas id="canvas"></canvas>
 <div class="hud-header">
   <div class="glass title">
-    <h1>Infinite Penrose P2 Explorer <span>v9</span></h1>
+    <h1>Infinite Penrose P2 Explorer <span>v10</span></h1>
     <p>Click a tile to fill &bull; fills keep spreading as you pan &bull; matching arrangements are filled everywhere &bull; drag to pan &bull; scroll / pinch to zoom &bull; Alt+click picks a colour &bull; Ctrl+Z undo</p>
     <div class="row">
       <button id="newMosaic" title="Start a new colouring (current one stays saved)">New</button>
@@ -124,6 +124,7 @@
       <button id="fillsBtn" title="Show all fill rules: recolour, change depth or delete each one">Fill rules (0) &#9662;</button>
       <button id="clearBtn" title="Remove all fills">Clear fills</button>
       <button id="resetBtn" title="Reset view (0)">Reset view</button>
+        <button id="pngBtn" title="Download the current view plus the 8 surrounding screens (3×3 grid) as one PNG (P)">PNG 3×3</button>
       <button id="hideBtn" title="Hide all controls; double-click or double-tap the screen to show them again (H)">Hide</button>
     </div>
   </div>
@@ -274,18 +275,18 @@
   // Draw directly into the context each frame (only tiles in view); much faster than huge Path2D objects.
   let VR = null;
   const inView = (t) => t.x > VR.x0 && t.x < VR.x1 && t.y > VR.y0 && t.y < VR.y1;
-  function tracePolys(list) { ctx.beginPath(); for (const t of list) if (inView(t)) polyPath(ctx, t.P); }
-  function traceArcs(list, which) {
-    // P = [A, C, B, M]: A,B on the mirror axis; C and M = the two side vertices
-    ctx.beginPath();
+  function tracePolys(list, g = ctx) { g.beginPath(); for (const t of list) if (inView(t)) polyPath(g, t.P); }
+      function traceArcs(list, which, g = ctx) {
+      // P = [A, C, B, M]: A,B on the mirror axis; C and M = the two side vertices
+      g.beginPath();
     for (const t of list) {
       if (!inView(t)) continue;
       const P = t.P, ax = P[0], ay = P[1], bx = P[4], by = P[5];
       const len = Math.hypot(bx - ax, by - ay);
       for (const s of [2, 6]) {
         const cx = P[s], cy = P[s + 1];
-        if (t.t === 0) { if (which === 0) arcAt(ctx, ax, ay, len * IP, bx, by, cx, cy); else arcAt(ctx, bx, by, len * IP2, ax, ay, cx, cy); }
-        else           { if (which === 0) arcAt(ctx, bx, by, len * IP, ax, ay, cx, cy); else arcAt(ctx, ax, ay, len * IP2, bx, by, cx, cy); }
+        if (t.t === 0) { if (which === 0) arcAt(g, ax, ay, len * IP, bx, by, cx, cy); else arcAt(g, bx, by, len * IP2, ax, ay, cx, cy); }
+        else           { if (which === 0) arcAt(g, bx, by, len * IP, ax, ay, cx, cy); else arcAt(g, ax, ay, len * IP2, bx, by, cx, cy); }
       }
     }
   }
@@ -484,55 +485,63 @@
     }
     state.dirty = true;
   }
-  // ---------- render ----------
-  function render() {
+      // ---------- render ----------
+    // v10: tile drawing factored out so the PNG export can draw into an offscreen canvas.
+    // Draws world rect v at scale s (px per world unit) into g of size w x h CSS px at ratio r.
+    function drawScene(g, v, s, r, w, h) {
+      const cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
+      g.setTransform(r, 0, 0, r, 0, 0);
+      g.fillStyle = state.stroke;
+      g.fillRect(0, 0, w, h);
+      g.setTransform(r * s, 0, 0, r * s, r * (w / 2 - cx * s), r * (h / 2 - cy * s));
+      g.lineJoin = "miter"; g.lineCap = "butt";
+      const px = 1 / s;
+      const showLines = s >= 9;            // outlines only while a kite edge is ≥ ~9 px
+      VR = { x0: v.x0 - 1.2, x1: v.x1 + 1.2, y0: v.y0 - 1.2, y1: v.y1 + 1.2 };
+      // v8: with edges off, each tile is also stroked in its own colour so the
+      // anti-aliasing hairlines between neighbours are sealed (no dark seams).
+      const seal = !state.edges;
+      if (seal) g.lineWidth = 1.1 * px;
+      for (const [c, list] of cache.groups) {
+        // fill in small batches: one giant path rasterizes very slowly when zoomed out
+        g.fillStyle = c;
+        if (seal) g.strokeStyle = c;
+        let n = 0; g.beginPath();
+        for (const t of list) {
+          if (!inView(t)) continue;
+          polyPath(g, t.P);
+          if (++n === 150) { g.fill(); if (seal) g.stroke(); g.beginPath(); n = 0; }
+        }
+        if (n) { g.fill(); if (seal) g.stroke(); }
+      }
+      if (state.arcs && s >= 6) {
+        g.lineWidth = Math.max(0.035, 0.6 * px);
+        traceArcs(cache.tiles, 0, g); g.strokeStyle = state.arc0; g.stroke();
+        traceArcs(cache.tiles, 1, g); g.strokeStyle = state.arc1; g.stroke();
+      }
+      g.lineWidth = Math.max(0.022, 1 * px);
+      if (showLines && state.edges) {
+        g.strokeStyle = state.stroke;
+        let n = 0; g.beginPath();
+        for (const t of cache.tiles) {
+          if (!inView(t)) continue;
+          polyPath(g, t.P);
+          if (++n === 150) { g.stroke(); g.beginPath(); n = 0; }
+        }
+        if (n) g.stroke();
+      }
+    }
+    function render() {
     requestAnimationFrame(render);
     if (!state.dirty) return;
     state.dirty = false;
     const v = viewRect();
     if (!cacheValid(v)) buildCache(v);
-    const s = BASE_SCALE * state.zoom;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = state.stroke;
-    ctx.fillRect(0, 0, W, H);
-    ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (W / 2 - state.camX * s), dpr * (H / 2 - state.camY * s));
-    ctx.lineJoin = "miter"; ctx.lineCap = "butt";
-    const px = 1 / s;
-    const showLines = s >= 9;            // outlines only while a kite edge is ≥ ~9 px
-    VR = { x0: v.x0 - 1.2, x1: v.x1 + 1.2, y0: v.y0 - 1.2, y1: v.y1 + 1.2 };
-    // v8: with edges off, each tile is also stroked in its own colour so the
-    // anti-aliasing hairlines between neighbours are sealed (no dark seams).
-    const seal = !state.edges;
-    if (seal) ctx.lineWidth = 1.1 * px;
-    for (const [c, list] of cache.groups) {
-      // fill in small batches: one giant path rasterizes very slowly when zoomed out
-      ctx.fillStyle = c;
-      if (seal) ctx.strokeStyle = c;
-      let n = 0; ctx.beginPath();
-      for (const t of list) {
-        if (!inView(t)) continue;
-        polyPath(ctx, t.P);
-        if (++n === 150) { ctx.fill(); if (seal) ctx.stroke(); ctx.beginPath(); n = 0; }
-      }
-      if (n) { ctx.fill(); if (seal) ctx.stroke(); }
-    }
-    if (state.arcs && s >= 6) {
-      ctx.lineWidth = Math.max(0.035, 0.6 * px);
-      traceArcs(cache.tiles, 0); ctx.strokeStyle = state.arc0; ctx.stroke();
-      traceArcs(cache.tiles, 1); ctx.strokeStyle = state.arc1; ctx.stroke();
-    }
-    ctx.lineWidth = Math.max(0.022, 1 * px);
-    if (showLines && state.edges) {
-      ctx.strokeStyle = state.stroke;
-      let n = 0; ctx.beginPath();
-      for (const t of cache.tiles) {
-        if (!inView(t)) continue;
-        polyPath(ctx, t.P);
-        if (++n === 150) { ctx.stroke(); ctx.beginPath(); n = 0; }
-      }
-      if (n) ctx.stroke();
-    }
-    if (hover.path) {
+          const s = BASE_SCALE * state.zoom;
+      drawScene(ctx, v, s, dpr, W, H);
+      const px = 1 / s;
+          VR = { x0: v.x0 - 1.2, x1: v.x1 + 1.2, y0: v.y0 - 1.2, y1: v.y1 + 1.2 };
+      if (hover.path) {
       tracePolys(hover.path);
       ctx.lineWidth = Math.max(0.05, 2.2 * px);
       ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.stroke();
@@ -785,7 +794,8 @@
     else if (k === "t") setTool("tile");
     else if (k === "e") setTool("erase");
     else if (k === "i") setTool("pick");
-    else if (k === "l") { setEdges(!state.edges); scheduleSave(); }
+          else if (k === "l") { setEdges(!state.edges); scheduleSave(); }
+      else if (k === "p") exportPNG3x3();
     else if (e.key === "[") setDepth(state.depth - 1);
     else if (e.key === "]") setDepth(state.depth + 1);
     else {
@@ -807,7 +817,60 @@
     const a = { type: "clear", ops: ops.slice() };
     doAction(a, true); pushUndo(a); afterOpsChanged();
   });
-  arcsBtn.addEventListener("click", () => { setArcs(!state.arcs); scheduleSave(); });
+      arcsBtn.addEventListener("click", () => { setArcs(!state.arcs); scheduleSave(); });
+    /* =====================================================================
+     * v10: 3x3 PNG export
+     * The current screen is the centre cell of a 3x3 grid. Tiles are generated
+     * for the whole 3W x 3H area (floods keep growing into it exactly as if you
+     * had panned there), drawn offscreen without hover outlines, and saved as
+     * one PNG. Resolution = screen pixel ratio, reduced if needed to stay within
+     * browser canvas limits.
+     * ===================================================================== */
+    const MAX_SIDE = 16384, MAX_AREA = 16e6;   // conservative (Safari/iOS area limit)
+    let exporting = false;
+    const pngBtn = $("pngBtn");
+    function exportPNG3x3() {
+      if (exporting) return;
+      exporting = true; pngBtn.disabled = true; pngBtn.style.opacity = 0.45;
+      setStatus("Rendering PNG…");
+      setTimeout(() => {                       // let the status paint first
+        let ok = false;
+        try {
+          const s = BASE_SCALE * state.zoom, v = viewRect();
+          const w = v.x1 - v.x0, h = v.y1 - v.y0;
+          const big = { x0: v.x0 - w, x1: v.x1 + w, y0: v.y0 - h, y1: v.y1 + h };
+          const cw = 3 * W, ch = 3 * H;
+          let r = dpr;
+          r = Math.min(r, MAX_SIDE / cw, MAX_SIDE / ch, Math.sqrt(MAX_AREA / (cw * ch)));
+          const off = document.createElement("canvas");
+          off.width = Math.max(1, Math.floor(cw * r)); off.height = Math.max(1, Math.floor(ch * r));
+          const g = off.getContext("2d", { alpha: false });
+          if (!g) throw new Error("no 2d context");
+          buildCache(big);                     // generate + regrow + recolour the 3x3 area
+          drawScene(g, big, s, r, cw, ch);
+          cache = null; state.dirty = true;    // normal view regenerates on next frame
+          const name = ((mosaics[currentId] && mosaics[currentId].name) || "penrose")
+            .replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_") || "penrose";
+          off.toBlob((blob) => {
+            exporting = false; pngBtn.disabled = false; pngBtn.style.opacity = 1;
+            if (!blob) { setStatus("PNG export failed (image too large?)", true); return; }
+            const url = URL.createObjectURL(blob), a = document.createElement("a");
+            a.href = url; a.download = name + "_3x3_" + off.width + "x" + off.height + ".png";
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            setStatus("PNG saved");
+          }, "image/png");
+          ok = true;
+        } catch (err) {
+          cache = null; state.dirty = true;
+          setStatus("PNG export failed", true);
+        } finally {
+          if (!ok) { exporting = false; pngBtn.disabled = false; pngBtn.style.opacity = 1; }
+          scheduleSave();                      // floods may have grown into the new area
+        }
+      }, 30);
+    }
+    pngBtn.addEventListener("click", exportPNG3x3);
   edgesBtn.addEventListener("click", () => { setEdges(!state.edges); scheduleSave(); });
 
   /* =====================================================================
