@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-<title>Infinite Penrose Kite &amp; Dart Explorer v7</title>
+<title>Infinite Penrose Kite &amp; Dart Explorer v8</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0e14;
@@ -49,6 +49,24 @@
   .hud-header, .dock { transition: opacity 0.2s ease, visibility 0.2s ease; }
   body.ui-hidden .hud-header, body.ui-hidden .dock { opacity: 0; visibility: hidden; pointer-events: none; }
   body.ui-hidden .hud-header .glass, body.ui-hidden .dock { pointer-events: none; }
+  /* v8: fill-rules panel (expands upward inside the dock) */
+  .fills-panel { display: none; flex-direction: column; gap: 6px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 8px; }
+  .fills-panel.open { display: flex; }
+  .fills-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #94a3b8; gap: 8px; }
+  .fills-head b { color: #e2e8f0; font-size: 12.5px; }
+  .fills-list { max-height: min(38vh, 320px); overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    touch-action: pan-y; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 2px; }
+  .fills-empty { font-size: 12px; color: #64748b; padding: 6px 2px; }
+  .frow { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 10px; background: rgba(30,41,59,0.55);
+    border: 1px solid rgba(255,255,255,0.06); font-size: 12px; }
+  .frow:hover { border-color: rgba(56,189,248,0.6); background: rgba(30,41,59,0.85); }
+  .frow .fn { min-width: 40px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+  .frow .ftype { min-width: 44px; font-weight: 600; }
+  .frow .fkeys { flex: 1; color: #64748b; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .frow .swatch { min-height: 30px; padding: 4px 8px; }
+  .frow select, .frow button { min-height: 30px; padding: 4px 9px; font-size: 12px; }
+  .dot.erase { background: repeating-conic-gradient(#94a3b8 0 25%, #f8fafc 0 50%) 50% / 8px 8px; }
+  button.danger:hover { background: rgba(185,28,28,0.55); border-color: #f87171; }
   @media (max-width: 640px) { .title p { display: none; } .depth input { width: 90px; } }
 </style>
 </head>
@@ -56,7 +74,7 @@
 <canvas id="canvas"></canvas>
 <div class="hud-header">
   <div class="glass title">
-    <h1>Infinite Penrose P2 Explorer <span>v7</span></h1>
+    <h1>Infinite Penrose P2 Explorer <span>v8</span></h1>
     <p>Click a tile to fill &bull; fills keep spreading as you pan &bull; matching arrangements are filled everywhere &bull; drag to pan &bull; scroll / pinch to zoom &bull; Alt+click picks a colour &bull; Ctrl+Z undo</p>
     <div class="row">
       <button id="newMosaic" title="Start a new colouring (current one stays saved)">New</button>
@@ -73,6 +91,10 @@
   </div>
 </div>
 <div class="glass dock">
+  <div class="fills-panel" id="fillsPanel">
+    <div class="fills-head"><span><b>Fill rules</b> &bull; newest paints on top &bull; hover a row to highlight its tiles</span><button id="fillsClose" title="Close the list">Close</button></div>
+    <div class="fills-list" id="fillsList"></div>
+  </div>
   <div class="row">
     <div class="group">
       <button id="toolFill" title="Flood fill: connected tiles of the same colour (F)">Fill</button>
@@ -94,10 +116,12 @@
       <label class="swatch" title="Base dart colour"><span class="dot" id="dartDot"></span><span>Darts</span><input type="color" id="dartInput" /></label>
       <button id="randomBtn" title="Randomize base kite/dart colours">Randomize</button>
       <button id="arcsBtn">Arcs: Off</button>
+      <button id="edgesBtn" title="Show or hide the dark lines between tiles (L)">Edges: On</button>
     </div>
     <div class="group">
       <button id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
       <button id="redoBtn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)">Redo</button>
+      <button id="fillsBtn" title="Show all fill rules: recolour, change depth or delete each one">Fill rules (0) &#9662;</button>
       <button id="clearBtn" title="Remove all fills">Clear fills</button>
       <button id="resetBtn" title="Reset view (0)">Reset view</button>
       <button id="hideBtn" title="Hide all controls; double-click or double-tap the screen to show them again (H)">Hide</button>
@@ -149,9 +173,10 @@
   const brushDot = $("brushDot"), brushInput = $("brushInput"), recentEl = $("recent");
   const depthInput = $("depthInput"), depthOut = $("depthOut");
   const arcsBtn = $("arcsBtn"), zoomLabel = $("zoomLabel"), tileLabel = $("tileLabel"), fillLabel = $("fillLabel");
+  const edgesBtn = $("edgesBtn"), fillsBtn = $("fillsBtn"), fillsPanel = $("fillsPanel"), fillsList = $("fillsList");
   const toolBtns = { fill: $("toolFill"), tile: $("toolTile"), erase: $("toolErase"), pick: $("toolPick") };
   const state = { kite: "#2563eb", dart: "#f59e0b", stroke: "#0b1020", arc0: "#fde047", arc1: "#38bdf8",
-                  arcs: false, camX: 0, camY: 0, zoom: 1, dirty: true,
+                  arcs: false, edges: true, camX: 0, camY: 0, zoom: 1, dirty: true,
                   brush: "#ef4444", recent: ["#ef4444", "#22c55e", "#a855f7", "#f8fafc", "#0f172a", "#14b8a6"],
                   depth: 4, tool: "fill" };
   // ---------- fill ops ----------
@@ -311,13 +336,16 @@
     recolor();
   }
   // ---------- classes and colours ----------
+  function sigPaths(pA, pB, d) {          // v8: class key from a tile's two deflation paths
+    let a, b;
+    if (d === FULL_DEPTH) { a = pA; b = pB || "?"; }
+    else { a = pA.slice(-d); b = pB ? pB.slice(-d) : "?"; }
+    return a < b ? a + "|" + b : b + "|" + a;
+  }
   function sigOf(tile, d) {
     let s = tile.sig[d];
     if (s !== undefined) return s;
-    let a, b;
-    if (d === FULL_DEPTH) { a = tile.pA; b = tile.pB || "?"; }
-    else { a = tile.pA.slice(-d); b = tile.pB ? tile.pB.slice(-d) : "?"; }
-    s = a < b ? a + "|" + b : b + "|" + a;
+    s = sigPaths(tile.pA, tile.pB, d);
     tile.sig[d] = s;
     return s;
   }
@@ -417,6 +445,8 @@
       if (forward) { ops = []; rebuildIndex(); }
       else { ops = a.ops.slice(); rebuildIndex(); }
     }
+    else if (a.type === "remove") { if (forward) removeOp(a.op); else insertOp(a.op); }       // v8
+    else if (a.type === "edit") applyOpState(a.op, forward ? a.after : a.before);            // v8
     // re-grow so restored/remaining floods continue into the current region
     if (cache) cache.sigIdx = cache.sigIdx;   // index stays valid (geometry unchanged)
     regrowAll();
@@ -432,7 +462,7 @@
     const c = tool === "erase" ? null : state.brush;
     const cur = tile.tok;
     if (tool === "fill" && cur === c) return;                // already this colour
-    const op = { n: opSeq++, d, c, target: tool === "fill" ? cur : null, keys: new Set() };
+    const op = { n: opSeq++, d, c, target: tool === "fill" ? cur : null, keys: new Set(), s: [tile.pA, tile.pB] };
     insertOp(op);
     addKey(op, sigOf(tile, d));
     capHit = false;
@@ -470,16 +500,21 @@
     const px = 1 / s;
     const showLines = s >= 9;            // outlines only while a kite edge is ≥ ~9 px
     VR = { x0: v.x0 - 1.2, x1: v.x1 + 1.2, y0: v.y0 - 1.2, y1: v.y1 + 1.2 };
+    // v8: with edges off, each tile is also stroked in its own colour so the
+    // anti-aliasing hairlines between neighbours are sealed (no dark seams).
+    const seal = !state.edges;
+    if (seal) ctx.lineWidth = 1.1 * px;
     for (const [c, list] of cache.groups) {
       // fill in small batches: one giant path rasterizes very slowly when zoomed out
       ctx.fillStyle = c;
+      if (seal) ctx.strokeStyle = c;
       let n = 0; ctx.beginPath();
       for (const t of list) {
         if (!inView(t)) continue;
         polyPath(ctx, t.P);
-        if (++n === 150) { ctx.fill(); ctx.beginPath(); n = 0; }
+        if (++n === 150) { ctx.fill(); if (seal) ctx.stroke(); ctx.beginPath(); n = 0; }
       }
-      if (n) ctx.fill();
+      if (n) { ctx.fill(); if (seal) ctx.stroke(); }
     }
     if (state.arcs && s >= 6) {
       ctx.lineWidth = Math.max(0.035, 0.6 * px);
@@ -487,7 +522,7 @@
       traceArcs(cache.tiles, 1); ctx.strokeStyle = state.arc1; ctx.stroke();
     }
     ctx.lineWidth = Math.max(0.022, 1 * px);
-    if (showLines) {
+    if (showLines && state.edges) {
       ctx.strokeStyle = state.stroke;
       let n = 0; ctx.beginPath();
       for (const t of cache.tiles) {
@@ -513,6 +548,8 @@
     fillLabel.textContent = "Fills: " + ops.length.toLocaleString();
     $("undoBtn").disabled = !undoStack.length; $("redoBtn").disabled = !redoStack.length;
     $("undoBtn").style.opacity = undoStack.length ? 1 : 0.45; $("redoBtn").style.opacity = redoStack.length ? 1 : 0.45;
+    fillsBtn.innerHTML = "Fill rules (" + ops.length.toLocaleString() + ") " + (fillsOpen ? "&#9652;" : "&#9662;");
+    renderFillList();
   }
   // ---------- colours / UI ----------
   function hsl(h, s, l) {
@@ -570,6 +607,12 @@
     state.arcs = on;
     arcsBtn.textContent = on ? "Arcs: On" : "Arcs: Off";
     arcsBtn.classList.toggle("active", on);
+    state.dirty = true;
+  }
+  function setEdges(on) {                 // v8
+    state.edges = on;
+    edgesBtn.textContent = on ? "Edges: On" : "Edges: Off";
+    edgesBtn.classList.toggle("active", !on);
     state.dirty = true;
   }
   // ---------- interaction ----------
@@ -700,6 +743,7 @@
     else if (k === "t") setTool("tile");
     else if (k === "e") setTool("erase");
     else if (k === "i") setTool("pick");
+    else if (k === "l") { setEdges(!state.edges); scheduleSave(); }
     else if (e.key === "[") setDepth(state.depth - 1);
     else if (e.key === "]") setDepth(state.depth + 1);
     else {
@@ -722,6 +766,139 @@
     doAction(a, true); pushUndo(a); afterOpsChanged();
   });
   arcsBtn.addEventListener("click", () => { setArcs(!state.arcs); scheduleSave(); });
+  edgesBtn.addEventListener("click", () => { setEdges(!state.edges); scheduleSave(); });
+
+  /* =====================================================================
+   * v8: Fill-rules panel
+   * Lists every fill op (newest first). Each row can:
+   *   - recolour (live preview while the picker is open, one undo step on close)
+   *   - change match depth: the op is rebuilt from its seed tile (the tile you
+   *     clicked) at the new depth and, for floods, re-grown from there
+   *   - be deleted
+   * All edits are undoable (Ctrl+Z) and auto-saved. Ops made before v8 have no
+   * stored seed; one is taken from a currently generated tile of the op's first
+   * class (pan to the fill if none is in range).
+   * ===================================================================== */
+  let fillsOpen = false;
+  const DEPTH_OPTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, FULL_DEPTH];
+  const depthLabel = (d) => (d === FULL_DEPTH ? "This tile" : "Level " + d);
+  function applyOpState(op, st) {
+    const live = ops.includes(op);
+    if ("keys" in st || "d" in st) {
+      if (live) indexRemove(op);
+      if ("d" in st) op.d = st.d;
+      if ("keys" in st) op.keys = new Set(st.keys);
+      if ("s" in st) op.s = st.s;
+      if (live) for (const k of op.keys) indexAdd(op, k);
+    }
+    if ("c" in st) op.c = st.c;
+    opsVersion++;
+  }
+  function seedFor(op) {
+    if (op.s) return op.s;
+    if (!cache) return null;
+    const idx = sigIndex(op.d);
+    let best = null, bd = Infinity;
+    const consider = (list) => {
+      for (const t of list) { const dd = Math.hypot(t.x - state.camX, t.y - state.camY); if (dd < bd) { bd = dd; best = t; } }
+    };
+    const first = op.keys.values().next().value;            // first key = the clicked tile's class
+    if (first !== undefined && idx.get(first)) consider(idx.get(first));
+    if (!best) for (const k of op.keys) { const l = idx.get(k); if (l) { consider(l); break; } }
+    return best ? [best.pA, best.pB] : null;
+  }
+  function changeOpDepth(op, nd) {
+    if (nd === op.d || !cache) return;
+    const seed = seedFor(op);
+    if (!seed) { setStatus("Pan to this fill to change its depth", true); renderFillList(); return; }
+    const before = { d: op.d, keys: [...op.keys], s: op.s || null };
+    indexRemove(op);
+    op.d = nd; op.s = seed; op.keys = new Set();
+    opsVersion++;
+    addKey(op, sigPaths(seed[0], seed[1], nd));
+    capHit = false;
+    if (op.target) grow(op, seedsOf(op));
+    pushUndo({ type: "edit", op, before, after: { d: nd, keys: [...op.keys], s: seed } });
+    regrowAll();
+    afterOpsChanged();
+    if (capHit) setStatus("Fill reached its size limit", true);
+  }
+  const colorEdit = new Map();             // op -> colour before the picker opened
+  function previewOpColor(op, c) {
+    if (!colorEdit.has(op)) colorEdit.set(op, op.c);
+    op.c = c; opsVersion++;
+    recolor(); scheduleSave();
+  }
+  function commitOpColor(op, c) {
+    const was = colorEdit.has(op) ? colorEdit.get(op) : op.c;
+    colorEdit.delete(op);
+    op.c = c; opsVersion++;
+    if (was !== c) { pushUndo({ type: "edit", op, before: { c: was }, after: { c } }); pushRecent(c); }
+    regrowAll();
+    afterOpsChanged();
+  }
+  function deleteOp(op) {
+    if (!ops.includes(op)) return;
+    const a = { type: "remove", op };
+    doAction(a, true); pushUndo(a); afterOpsChanged();
+  }
+  function highlightOp(op) {
+    if (!cache || !op || !ops.includes(op)) { hover.tile = null; hover.path = null; state.dirty = true; return; }
+    const list = seedsOf(op);
+    hover.tile = false; hover.path = list; hover.count = list.length; state.dirty = true;
+  }
+  function renderFillList() {
+    if (!fillsOpen) return;
+    const top = fillsList.scrollTop;
+    fillsList.innerHTML = "";
+    if (!ops.length) {
+      const e = document.createElement("div");
+      e.className = "fills-empty"; e.textContent = "No fills yet. Click a tile to add one.";
+      fillsList.appendChild(e); return;
+    }
+    const frag = document.createDocumentFragment();
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i];
+      const row = document.createElement("div"); row.className = "frow";
+      const num = document.createElement("span"); num.className = "fn"; num.textContent = "#" + (i + 1);
+      const sw = document.createElement("label"); sw.className = "swatch";
+      sw.title = op.c ? "Change colour (" + op.c + ")" : "Erase rule - pick a colour to turn it into a colour fill";
+      const dot = document.createElement("span"); dot.className = "dot" + (op.c ? "" : " erase");
+      if (op.c) dot.style.background = op.c;
+      const ci = document.createElement("input"); ci.type = "color"; ci.value = op.c || state.brush;
+      ci.addEventListener("input", () => { dot.className = "dot"; dot.style.background = ci.value; previewOpColor(op, ci.value); });
+      ci.addEventListener("change", () => commitOpColor(op, ci.value));
+      sw.append(dot, ci);
+      const ty = document.createElement("span"); ty.className = "ftype";
+      ty.textContent = op.target ? "Flood" : op.c ? "Tile" : "Erase";
+      const sel = document.createElement("select"); sel.title = "Match depth for this fill";
+      for (const d of DEPTH_OPTS) {
+        const o = document.createElement("option"); o.value = d; o.textContent = depthLabel(d);
+        sel.appendChild(o);
+      }
+      sel.value = op.d;
+      sel.addEventListener("change", () => { sel.blur(); changeOpDepth(op, +sel.value); });
+      const keys = document.createElement("span"); keys.className = "fkeys";
+      keys.textContent = op.keys.size.toLocaleString() + (op.keys.size === 1 ? " class" : " classes");
+      const del = document.createElement("button"); del.className = "danger"; del.textContent = "Delete"; del.title = "Delete this fill (undoable)";
+      del.addEventListener("click", () => deleteOp(op));
+      row.append(num, sw, ty, sel, keys, del);
+      row.addEventListener("pointerenter", () => highlightOp(op));
+      row.addEventListener("pointerleave", () => highlightOp(null));
+      frag.appendChild(row);
+    }
+    fillsList.appendChild(frag);
+    fillsList.scrollTop = top;
+  }
+  function setFillsOpen(on) {
+    fillsOpen = on;
+    fillsPanel.classList.toggle("open", on);
+    fillsBtn.classList.toggle("active", on);
+    if (!on) { fillsList.innerHTML = ""; highlightOp(null); }
+    updateLabels();
+  }
+  fillsBtn.addEventListener("click", () => setFillsOpen(!fillsOpen));
+  $("fillsClose").addEventListener("click", () => setFillsOpen(false));
   kiteInput.addEventListener("input", (e) => { state.kite = e.target.value; syncColors(); });
   dartInput.addEventListener("input", (e) => { state.dart = e.target.value; syncColors(); });
   window.addEventListener("resize", resize);
@@ -756,14 +933,14 @@
   const r4 = (v) => Math.round(v * 1e4) / 1e4;
   function opsJSON() {
     if (opsJSONVersion !== opsVersion) {
-      opsJSONCache = JSON.stringify(ops.map((o) => [o.n, o.d, o.c, o.target, [...o.keys]]));
+      opsJSONCache = JSON.stringify(ops.map((o) => [o.n, o.d, o.c, o.target, [...o.keys], o.s || null]));
       opsJSONVersion = opsVersion;
     }
     return opsJSONCache;
   }
   function serialize() {
     const rest = JSON.stringify({
-      v: 2, opSeq, kite: state.kite, dart: state.dart, arcs: state.arcs,
+      v: 2, opSeq, kite: state.kite, dart: state.dart, arcs: state.arcs, edges: state.edges,
       brush: state.brush, recent: state.recent, depth: state.depth, tool: state.tool,
       cam: { x: r4(state.camX), y: r4(state.camY), z: r4(state.zoom) }
     });
@@ -778,8 +955,9 @@
       for (const it of d.ops) {
         if (!Array.isArray(it) || !Number.isFinite(it[0]) || !validDepth(it[1]) || !Array.isArray(it[4])) continue;
         const tgt = it[3] === "K" || it[3] === "D" || isHex(it[3]) ? it[3] : null;
+        const seed = Array.isArray(it[5]) && it[5].length === 2 && typeof it[5][0] === "string" && typeof it[5][1] === "string" ? it[5] : null;
         ops.push({ n: it[0], d: it[1], c: isHex(it[2]) ? it[2] : null, target: tgt,
-                   keys: new Set(it[4].filter((k) => typeof k === "string")) });
+                   keys: new Set(it[4].filter((k) => typeof k === "string")), s: seed });
         opSeq = Math.max(opSeq, it[0] + 1);
       }
     } else if (d.rules && typeof d.rules === "object") {          // v4 format
@@ -812,6 +990,8 @@
     state.zoom = Number.isFinite(c.z) ? c.z : 1;
     clampView();
     setArcs(!!d.arcs);
+    setEdges(d.edges !== false);
+    colorEdit.clear();
     setDepth(Number.isFinite(d.depth) ? d.depth : 4);
     setTool(toolBtns[d.tool] ? d.tool : "fill");
     brushDot.style.background = state.brush; brushInput.value = state.brush;
@@ -859,7 +1039,7 @@
     const now = Date.now();
     mosaics[id] = { id, name: uniqueName(name || defaultName()), created: now, updated: now, data: null };
     currentId = id;
-    applyData({ kite: state.kite, dart: state.dart, brush: state.brush, recent: state.recent, depth: state.depth, arcs: state.arcs });
+    applyData({ kite: state.kite, dart: state.dart, brush: state.brush, recent: state.recent, depth: state.depth, arcs: state.arcs, edges: state.edges });
     lastSavedJSON = "";
     saveNow();
     refreshMosaicList();
